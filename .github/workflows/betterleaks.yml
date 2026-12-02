@@ -58,7 +58,7 @@ jobs:
           persist-credentials: false
       - id: betterleaks
         name: Detect secrets
-        uses: dortort/betterleaks-action@cd0b905aa4befb8f42f8b1ab98150180c9e77515 # v0.1.0
+        uses: dortort/betterleaks-action@a7fd234802174258836b901156ac35c5d692990c # v0.2.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BETTERLEAKS_CONFIG: .betterleaks.toml
