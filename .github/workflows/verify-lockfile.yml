@@ -1,0 +1,34 @@
+name: GitHub Actions Lockfile
+
+on:
+  pull_request:
+    paths: ['.github/workflows/**']
+  push:
+    branches: master
+    paths: ['.github/workflows/**']
+
+concurrency:
+  group: lockfile-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  # Strictly verify the lockfile on every PR (including forks) and push to main
+  verify:
+    runs-on: ubuntu-slim
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout latest branch state
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install gh-actions-lock CLI
+        run: gh extension install github/gh-actions-lock
+
+      - name: Verify lockfile
+        run: gh actions-lock --verify

@@ -5,9 +5,8 @@ on:
     branches: [master]
 
 concurrency:
-  # github.event.pull_request.number || github.ref: pull request number or branch name if not a pull request
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   CHECK_PERMISSIONS: 0
@@ -25,12 +24,14 @@ jobs:
     steps:
       - id: check-permissions
         name: Check action permissions
-        uses: GitHubSecurityLab/actions-permissions/monitor@bf82d13b9b10051d224345ab9184f5ede0a94289 # v1.0.2-beta9
+        uses: GitHubSecurityLab/actions-permissions/monitor@v1.0.2-beta9
         if: env.CHECK_PERMISSIONS == '1'
       - id: update-pr
         name: Update PR
-        uses: adRise/update-pr-branch@e96e796f4ab23ab388016fdaed7092de99bd71cf # v0.11.1
+        uses: adRise/update-pr-branch@v0.11.1
         with:
+          # Fine-grained PAT with contents and pull-requests write, short expiry.
+          # Must not be GITHUB_TOKEN: pushes made with it do not trigger CI.
           token: ${{ secrets.ACTION_USER_TOKEN }}
           base: master
           required_approval_count: 0

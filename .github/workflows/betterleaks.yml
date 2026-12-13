@@ -1,76 +1,111 @@
 name: betterleaks
+
 on:
   pull_request:
   push:
+    branches-ignore:
+      - 'gh-readonly-queue/**'
+    tags-ignore:
+      - '**'
+  merge_group:
   workflow_dispatch:
+    inputs:
+      check_permissions:
+        description: Check action permissions (0 or 1).
+        required: false
+        type: choice
+        options:
+          - '0'
+          - '1'
+        default: '0'
 
 concurrency:
-  # github.event.pull_request.number || github.ref: pull request number or branch name if not a pull request
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Separate groups for pull_request, branch pushes, merge_group refs, and manual runs:
+  # - Avoids push + pull_request canceling each other on open PRs
+  # - Cancels outdated runs when new commits are pushed to the same branch or PR
+  # - Groups merge_group runs by head SHA to cancel orphaned runs if re-queued
+  # - Isolates each manual workflow_dispatch run
+  group: >-
+    ${{
+      github.workflow
+    }}-${{
+      github.event.pull_request.number
+      || (github.event_name == 'merge_group' && (github.event.merge_group.head_sha || github.ref))
+      || (github.event_name == 'workflow_dispatch' && github.run_id)
+      || github.ref
+    }}
   cancel-in-progress: true
 
 env:
-  CHECK_PERMISSIONS: 0
+  CHECK_PERMISSIONS: ${{ inputs.check_permissions || '0' }}
 
 permissions: {}
 
 jobs:
   pre_job:
     name: Check for Duplicate Actions
+    if: github.event_name != 'workflow_dispatch' && github.event_name != 'merge_group'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
-      actions: write # Need to check/cancel actions.
-    # Map a step output to a job output
+      actions: read
+      contents: read
     outputs:
       should_skip: ${{ steps.check-duplicate-actions.outputs.should_skip }}
     steps:
       - id: check-permissions
         name: Check action permissions
-        uses: GitHubSecurityLab/actions-permissions/monitor@bf82d13b9b10051d224345ab9184f5ede0a94289 # v1.0.2-beta9
+        uses: GitHubSecurityLab/actions-permissions/monitor@v1.0.2-beta9
         if: env.CHECK_PERMISSIONS == '1'
       - id: check-duplicate-actions
         name: Check for duplicate actions
-        uses: fkirc/skip-duplicate-actions@b974a9395958c231af965b70070979a577efa578 # v5.3.2
+        # If API errors allow scan-secrets to still run
+        continue-on-error: true
+        uses: fkirc/skip-duplicate-actions@v5.3.2
         with:
-          cancel_others: 'true'
-          skip_after_successful_duplicate: 'true'
+          skip_after_successful_duplicate: true
           concurrent_skipping: same_content_newer
+          do_not_skip: '["workflow_dispatch", "schedule", "merge_group"]'
+
   scan-secrets:
     name: Scan for secrets
     needs: pre_job
-    if: needs.pre_job.outputs.should_skip != 'true'
+    if: ${{ !failure() && !cancelled() && !github.event.deleted && needs.pre_job.outputs.should_skip != 'true' && !github.event.deleted }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
-      actions: write
       contents: read
-      pull-requests: write
-      security-events: read
+      security-events: write
     steps:
       - id: check-permissions
         name: Check action permissions
-        uses: GitHubSecurityLab/actions-permissions/monitor@bf82d13b9b10051d224345ab9184f5ede0a94289 # v1.0.2-beta9
+        uses: GitHubSecurityLab/actions-permissions/monitor@v1.0.2-beta9
         if: env.CHECK_PERMISSIONS == '1'
       - id: checkout-repo
         name: Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - id: betterleaks
+      - id: detect-secrets
         name: Detect secrets
-        uses: dortort/betterleaks-action@a7fd234802174258836b901156ac35c5d692990c # v0.2.0
+        uses: dortort/betterleaks-action@v0.3.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BETTERLEAKS_CONFIG: .betterleaks.toml
         with:
-          fail-on-leak: 'true'
-          redact: 'true'
-          # Auto-mode: git scan on push, dir scan on PR
+          fail-on-leak: true
           scan-mode: auto
-      - id: upload-results
-        name: Upload betterleaks results
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+          redact: true
+          version: 1.10.1
+          timeout: 600
+      - id: upload-sarif
+        name: Upload sarif
+        uses: github/codeql-action/upload-sarif@v4.39.5
+        # Fork PRs cannot upload SARIF (no security-events: write).
+        if: >-
+          !cancelled() &&
+          steps.detect-secrets.outputs.sarif-path != '' &&
+          (github.event_name != 'pull_request' || !github.event.pull_request.head.repo.fork)
         with:
-          name: betterleaks-report
-          path: ${{ steps.betterleaks.outputs.report-path }}
+          sarif_file: ${{ steps.detect-secrets.outputs.sarif-path }}

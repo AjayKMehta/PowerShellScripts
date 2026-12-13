@@ -23,10 +23,10 @@ jobs:
     steps:
       - id: check-permissions
         name: Check action permissions
-        uses: GitHubSecurityLab/actions-permissions/monitor@bf82d13b9b10051d224345ab9184f5ede0a94289 # v1.0.2-beta9
+        uses: GitHubSecurityLab/actions-permissions/monitor@v1.0.2-beta9
         if: env.CHECK_PERMISSIONS == '1'
       - id: label-pr
         name: Label PR
-        uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+        uses: actions/labeler@v7.0.0
         with:
           sync-labels: true

@@ -10,3 +10,7 @@ rules:
     config:
       policies:
         "*": hash-pin
+  dangerous-triggers:
+    ignore:
+      - label-merge-conflicts.yml
+      - pr-labeler.yml
