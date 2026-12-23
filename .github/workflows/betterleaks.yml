@@ -61,7 +61,7 @@ jobs:
         name: Check for duplicate actions
         # If API errors allow scan-secrets to still run
         continue-on-error: true
-        uses: fkirc/skip-duplicate-actions@v5.3.2
+        uses: fkirc/skip-duplicate-actions@v5.3.3
         with:
           skip_after_successful_duplicate: true
           concurrent_skipping: same_content_newer
@@ -75,7 +75,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      security-events: write
+      security-events: read
     steps:
       - id: check-permissions
         name: Check action permissions
@@ -89,23 +89,36 @@ jobs:
           persist-credentials: false
       - id: detect-secrets
         name: Detect secrets
-        uses: dortort/betterleaks-action@v0.3.0
+        timeout-minutes: 10
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BETTERLEAKS_CONFIG: .betterleaks.toml
+          BETTERLEAKS_VERSION: 2.0.3
+          REPORT_PATH: betterleaks-report.json
+        run: |
+          set -euo pipefail
+
+          # 1. Install Betterleaks v2.0.3 from PyPI
+          pip install --quiet --disable-pip-version-check betterleaks-cli==$BETTERLEAKS_VERSION
+
+          # 2. Build flags (replaces auto-discovery & action inputs)
+          ARGS=(--redact --output "$REPORT_PATH")
+          if [[ -f ".betterleaks.toml" ]]; then
+            ARGS+=(--config .betterleaks.toml)
+          fi
+          if [[ -f ".betterleaksignore" ]]; then
+            ARGS+=(--ignore-file .betterleaksignore)
+          fi
+
+          # 3. Replicate scan-mode: auto ('fs' for PRs, 'git' for pushes)
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            betterleaks fs . "${ARGS[@]}"
+          else
+            betterleaks git . "${ARGS[@]}"
+          fi
+      - id: upload-results
+        name: Upload betterleaks results
+        uses: actions/upload-artifact@v7.0.2
+        if: always() && hashFiles('betterleaks-report.json') != ''
         with:
-          fail-on-leak: true
-          scan-mode: auto
-          redact: true
-          version: 1.10.1
-          timeout: 600
-      - id: upload-sarif
-        name: Upload sarif
-        uses: github/codeql-action/upload-sarif@v4.39.5
-        # Fork PRs cannot upload SARIF (no security-events: write).
-        if: >-
-          !cancelled() &&
-          steps.detect-secrets.outputs.sarif-path != '' &&
-          (github.event_name != 'pull_request' || !github.event.pull_request.head.repo.fork)
-        with:
-          sarif_file: ${{ steps.detect-secrets.outputs.sarif-path }}
+          name: betterleaks-report
+          path: betterleaks-report.json
+          if-no-files-found: ignore
